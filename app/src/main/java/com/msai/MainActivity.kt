@@ -21,7 +21,7 @@ class MainActivity : Activity() {
             setText(prefs.getString("name", ""))
         }
         val key = EditText(this).apply {
-            hint = "Picovoice AccessKey"
+            hint = "Gemini API Key"
             setText(prefs.getString("key", ""))
         }
         val start = Button(this).apply { text = "शुरू करो" }
