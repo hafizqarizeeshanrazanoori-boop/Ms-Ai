@@ -102,7 +102,7 @@ class WakeService : Service(), RecognitionListener {
                     override fun onResults(r: Bundle?) {
                         val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                         if (t.isNullOrBlank()) resumeWake()
-                        else Thread { say(askGemini(t), "answer") }.start()
+                        else Thread { say(Brain.ask(t, name, apiKey), "answer") }.start()
                     }
                     override fun onError(error: Int) { resumeWake() }
                     override fun onReadyForSpeech(p: Bundle?) {}
