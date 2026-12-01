@@ -49,7 +49,7 @@ class WakeService : Service(), RecognitionListener {
 
         val prefs = getSharedPreferences("msai", MODE_PRIVATE)
         name = prefs.getString("name", "") ?: ""
-        apiKey = prefs.getString("key", "") ?: ""
+        apiKey = (prefs.getString("key", "") ?: "").filter { !it.isWhitespace() }
 
         tts = TextToSpeech(this) {
             tts?.language = Locale("hi", "IN")
@@ -136,13 +136,18 @@ class WakeService : Service(), RecognitionListener {
             c.setRequestProperty("x-goog-api-key", apiKey)
             c.doOutput = true
             c.outputStream.use { it.write(body.toString().toByteArray()) }
-            val txt = (if (c.responseCode in 200..299) c.inputStream else c.errorStream)
+            val code = c.responseCode
+            val txt = (if (code in 200..299) c.inputStream else c.errorStream)
                 .bufferedReader().readText()
+            if (code !in 200..299) {
+                val m = try { JSONObject(txt).getJSONObject("error").getString("message") } catch (e: Exception) { txt }
+                return "एरर $code. " + m.take(120)
+            }
             val ans = JSONObject(txt).getJSONArray("candidates").getJSONObject(0)
                 .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
             ans.replace("*", "").replace("#", "")
         } catch (e: Exception) {
-            "जवाब नहीं मिला। नेट या चाबी जाँचो।"
+            "गड़बड़: " + (e.message ?: "नेट नहीं है").take(100)
         }
     }
 
@@ -167,9 +172,9 @@ class WakeService : Service(), RecognitionListener {
 
     override fun onResult(hypothesis: String?) {
         val text = try { JSONObject(hypothesis ?: "").optString("text") } catch (e: Exception) { "" }
-        if (text.contains("hi")) {
+        if (Regex("^hi (m s|ms|miss|mrs)$").matches(text.trim())) {
             speech?.stop()
-            say("हाय मिस्टर $name, क्या हाल है?", "greet")
+            say("हाय मिस्टर $name, मैं आपकी क्या मदद कर सकता हूँ?", "greet")
         }
     }
 
