@@ -11,6 +11,7 @@ object Brain {
     private class R(val ok: Boolean, val text: String, val code: Int)
 
     fun ask(q: String, name: String, rawKey: String): String {
+        Actions.tryRun(q)?.let { return it }
         val key = rawKey.filter { !it.isWhitespace() }
         var last = "जवाब नहीं मिला।"
         for (round in 0..1) {
@@ -27,9 +28,11 @@ object Brain {
 
     private fun call(model: String, q: String, name: String, key: String): R {
         return try {
+            val rules = "तुम MS AI हो, $name के फ़ोन का असिस्टेंट। हिंदी में 2-3 छोटे वाक्यों में जवाब दो। " +
+                "तुम सिर्फ़ बातचीत और जानकारी देते हो। कभी मत कहना कि तुमने कोई ऐप खोला या फ़ोन का कोई काम किया। " +
+                "अगर फ़ोन का कोई ऐसा काम माँगा जाए जो तुम नहीं कर सकते, तो साफ़ कहो कि यह अभी नहीं कर सकता।"
             val body = JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
-                    "text", "तुम MS AI हो, $name के फ़ोन का असिस्टेंट। हिंदी में 2-3 छोटे वाक्यों में जवाब दो।"))))
+                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules))))
                 .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", q)))))
             val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 .openConnection() as HttpURLConnection
