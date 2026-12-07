@@ -6,34 +6,86 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Brain {
-    private val models = listOf("gemini-flash-latest", "gemini-flash-lite-latest")
+    class Msg(val role: String, val text: String, var ctx: Boolean = true)
+
+    val msgs = ArrayList<Msg>()
+    @Volatile var listener: ((Msg) -> Unit)? = null
+
+    private val models = listOf(
+        "gemini-flash-latest", "gemini-flash-lite-latest",
+        "gemini-2.5-flash", "gemini-2.5-flash-lite"
+    )
 
     private class R(val ok: Boolean, val text: String, val code: Int)
 
-    fun ask(q: String, name: String, rawKey: String): String {
-        Actions.tryRun(q)?.let { return it }
-        val key = rawKey.filter { !it.isWhitespace() }
-        var last = "जवाब नहीं मिला।"
-        for (round in 0..1) {
-            for (m in models) {
-                val r = call(m, q, name, key)
-                if (r.ok) return r.text
-                last = r.text
-                if (r.code in 400..403) return last
-            }
-            try { Thread.sleep(1500) } catch (e: Exception) {}
-        }
-        return last
+    private fun add(m: Msg) {
+        synchronized(msgs) { msgs.add(m) }
+        listener?.invoke(m)
     }
 
-    private fun call(model: String, q: String, name: String, key: String): R {
+    fun clear() {
+        synchronized(msgs) { msgs.clear() }
+    }
+
+    fun ask(q: String, name: String, rawKey: String): String {
+        val userMsg = Msg("user", q)
+        add(userMsg)
+
+        val local = Actions.tryRun(q)
+        if (local != null) {
+            add(Msg("model", local))
+            return local
+        }
+
+        val key = rawKey.filter { !it.isWhitespace() }
+        var last = R(false, "जवाब नहीं मिला।", 0)
+        var ans: String? = null
+        loop@ for (round in 0..2) {
+            for (m in models) {
+                val r = call(m, name, key)
+                if (r.ok) { ans = r.text; break@loop }
+                if (r.code != 404) last = r
+                if (r.code == 400 || r.code == 401 || r.code == 403) break@loop
+            }
+            try { Thread.sleep(2000L * (round + 1)) } catch (e: Exception) {}
+        }
+        if (ans != null) {
+            add(Msg("model", ans))
+            return ans
+        }
+        userMsg.ctx = false
+        val msg = friendly(last)
+        add(Msg("model", msg, false))
+        return msg
+    }
+
+    private fun friendly(r: R): String = when (r.code) {
+        429, 500, 502, 503, 504 -> "अभी Google का सर्वर व्यस्त है। थोड़ी देर बाद दोबारा पूछो।"
+        401, 403 -> "Gemini की चाबी सही नहीं लग रही। Settings में दोबारा डालो।"
+        400 -> if (r.text.contains("key", true)) "Gemini की चाबी सही नहीं लग रही। Settings में दोबारा डालो।" else r.text
+        0 -> "नेट से जुड़ नहीं पाया। इंटरनेट जाँचो।"
+        else -> r.text
+    }
+
+    private fun call(model: String, name: String, key: String): R {
         return try {
             val rules = "तुम MS AI हो, $name के फ़ोन का असिस्टेंट। हिंदी में 2-3 छोटे वाक्यों में जवाब दो। " +
+                "अपने को Microsoft का असिस्टेंट मत बताना। " +
                 "तुम सिर्फ़ बातचीत और जानकारी देते हो। कभी मत कहना कि तुमने कोई ऐप खोला या फ़ोन का कोई काम किया। " +
                 "अगर फ़ोन का कोई ऐसा काम माँगा जाए जो तुम नहीं कर सकते, तो साफ़ कहो कि यह अभी नहीं कर सकता।"
+            val contents = JSONArray()
+            val hist = synchronized(msgs) {
+                msgs.filter { it.ctx }.takeLast(24).dropWhile { it.role != "user" }
+            }
+            for (m in hist) {
+                contents.put(
+                    JSONObject().put("role", m.role)
+                        .put("parts", JSONArray().put(JSONObject().put("text", m.text)))
+                )
+            }
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules))))
-                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", q)))))
+                .put("contents", contents)
             val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                 .openConnection() as HttpURLConnection
             c.connectTimeout = 15000
