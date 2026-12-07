@@ -1,8 +1,6 @@
 package com.msai
 
 import android.Manifest
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -11,7 +9,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.text.Spannable
@@ -27,11 +27,12 @@ import java.util.Locale
 class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private var tts: TextToSpeech? = null
-    private lateinit var greet: TextView
-    private lateinit var reply: TextView
-    private lateinit var replyScroll: ScrollView
-    private lateinit var chip: TextView
+    private lateinit var chat: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var emptyHint: TextView
     private lateinit var input: EditText
+    private var thinking: View? = null
+    private var wakeWasOn = false
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -58,7 +59,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(16))
+            setPadding(dp(16), dp(4), dp(16), dp(12))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.parseColor("#050B1F"), Color.parseColor("#0B1B52"), Color.parseColor("#050B1F"))
@@ -71,13 +72,13 @@ class MainActivity : Activity() {
             s.setSpan(ForegroundColorSpan(Color.WHITE), 0, 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             s.setSpan(ForegroundColorSpan(BLUE), 3, 5, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             text = s
-            textSize = 36f
+            textSize = 30f
             setTypeface(null, Typeface.BOLD_ITALIC)
         }
         val tag = TextView(this).apply {
             text = "Your Personal Assistant"
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 13f
         }
         val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -86,7 +87,7 @@ class MainActivity : Activity() {
         }
         val profile = TextView(this).apply {
             text = "👤"
-            textSize = 22f
+            textSize = 20f
             gravity = Gravity.CENTER
             background = shape(NAVY, GOLD, 0, true)
             setOnClickListener { showMenu(it) }
@@ -95,98 +96,45 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(left, LinearLayout.LayoutParams(0, WRAP, 1f))
-            addView(profile, LinearLayout.LayoutParams(dp(52), dp(52)))
+            addView(profile, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
         root.addView(header)
 
-        // ---- Hello ----
-        greet = TextView(this).apply {
-            textSize = 26f
-            setTypeface(null, Typeface.BOLD)
-        }
-        val sub = TextView(this).apply {
-            text = "How can I help you today?"
-            setTextColor(Color.parseColor("#C8D4F5"))
-            textSize = 16f
-        }
-        root.addView(greet, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(24) })
-        root.addView(sub)
-        refreshGreeting()
-
-        // ---- बीच का हिस्सा: जवाब + माइक ----
-        reply = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = shape(Color.parseColor("#14225A"), BLUE, 14)
-        }
-        replyScroll = ScrollView(this).apply {
-            visibility = View.GONE
-            addView(reply)
-        }
-        val ring = View(this).apply {
-            background = shape(Color.TRANSPARENT, Color.parseColor("#661E88FF"), 0, true)
-        }
-        val btn = FrameLayout(this).apply {
-            background = shape(Color.parseColor("#0A1640"), BLUE, 0, true)
-            setOnClickListener { micTap() }
-        }
-        val micIcon = ImageView(this).apply {
-            setImageResource(android.R.drawable.ic_btn_speak_now)
-            setColorFilter(Color.WHITE)
-        }
-        btn.addView(micIcon, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
-        val micBox = FrameLayout(this)
-        micBox.addView(ring, FrameLayout.LayoutParams(dp(190), dp(190), Gravity.CENTER))
-        micBox.addView(btn, FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER))
-        val tap = TextView(this).apply {
-            text = "Tap to Talk"
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            gravity = Gravity.CENTER
-        }
-        val middle = LinearLayout(this).apply {
+        // ---- चैट (पूरी बची जगह) ----
+        chat = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        emptyHint = TextView(this).apply {
+            text = "कुछ भी पूछो या बोलकर कमांड दो\nजैसे: \"यूट्यूब खोलो\", \"टॉर्च चालू करो\""
+            setTextColor(Color.parseColor("#8896C8"))
+            textSize = 15f
             gravity = Gravity.CENTER
-            addView(replyScroll, LinearLayout.LayoutParams(MATCH, dp(170)).apply { bottomMargin = dp(12) })
-            addView(micBox, LinearLayout.LayoutParams(dp(190), dp(190)))
-            addView(tap)
+            setPadding(dp(8), dp(80), dp(8), dp(8))
         }
-        root.addView(middle, LinearLayout.LayoutParams(MATCH, 0, 1f))
-
-        ObjectAnimator.ofPropertyValuesHolder(
-            ring,
-            PropertyValuesHolder.ofFloat("scaleX", 1f, 1.12f),
-            PropertyValuesHolder.ofFloat("scaleY", 1f, 1.12f),
-            PropertyValuesHolder.ofFloat("alpha", 1f, 0.35f)
-        ).apply {
-            duration = 1400
-            repeatCount = ObjectAnimator.INFINITE
-            repeatMode = ObjectAnimator.REVERSE
-            start()
+        chat.addView(emptyHint)
+        scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(chat)
         }
+        root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
-        // ---- Hi MS चालू/बंद ----
-        chip = TextView(this).apply {
-            gravity = Gravity.CENTER
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            setOnClickListener { toggleWake() }
-        }
-        root.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(12)
-        })
-        updateChip()
-
-        // ---- मैसेज टाइप करने की पट्टी ----
+        // ---- नीचे की पट्टी: टाइप + माइक + भेजो ----
         input = EditText(this).apply {
             hint = "Type your message..."
             setHintTextColor(Color.parseColor("#8896C8"))
             setTextColor(Color.WHITE)
             background = null
+            maxLines = 4
         }
+        val mic = FrameLayout(this).apply {
+            background = shape(Color.parseColor("#14225A"), BLUE, 0, true)
+            setOnClickListener { micTap() }
+        }
+        mic.addView(ImageView(this).apply {
+            setImageResource(android.R.drawable.ic_btn_speak_now)
+            setColorFilter(Color.WHITE)
+        }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
         val send = FrameLayout(this).apply {
             background = shape(Color.parseColor("#1565FF"), Color.parseColor("#1565FF"), 0, true)
             setOnClickListener { sendTyped() }
@@ -199,45 +147,109 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = shape(NAVY, BLUE, 30)
-            setPadding(dp(16), dp(6), dp(6), dp(6))
+            setPadding(dp(16), dp(5), dp(5), dp(5))
             addView(input, LinearLayout.LayoutParams(0, WRAP, 1f))
-            addView(send, LinearLayout.LayoutParams(dp(46), dp(46)))
+            addView(mic, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(6) })
+            addView(send, LinearLayout.LayoutParams(dp(42), dp(42)))
         }
-        root.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP))
+        root.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
 
         setContentView(root)
 
-        if ((prefs.getString("key", "") ?: "").isBlank()) showSettings()
-    }
+        // पुरानी बातचीत दिखाओ और नई बातचीत सुनो
+        val old = synchronized(Brain.msgs) { ArrayList(Brain.msgs) }
+        old.forEach { addBubble(it) }
+        Brain.listener = { m -> runOnUiThread { addBubble(m) } }
 
-    private fun refreshGreeting() {
-        val n = prefs.getString("name", "") ?: ""
-        if (n.isBlank()) {
-            greet.text = "Hello!"
-            greet.setTextColor(Color.WHITE)
-        } else {
-            val full = "Hello Mr. $n!"
-            val s = SpannableString(full)
-            s.setSpan(ForegroundColorSpan(Color.WHITE), 0, 5, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            s.setSpan(ForegroundColorSpan(GOLD), 6, full.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            greet.text = s
+        if ((prefs.getString("key", "") ?: "").isBlank()) {
+            showSettings()
+        } else if (!Settings.canDrawOverlays(this) && !prefs.getBoolean("asked_overlay", false)) {
+            prefs.edit().putBoolean("asked_overlay", true).apply()
+            showPermissions()
         }
     }
 
-    private fun updateChip() {
-        val on = prefs.getBoolean("wake_on", false)
-        chip.text = if (on) "● 'Hi MS' सुन रहा है" else "○ 'Hi MS' बंद है (दबाकर चालू करो)"
-        chip.background = shape(NAVY, if (on) Color.parseColor("#2ECC71") else Color.parseColor("#5A6A9A"), 20)
+    override fun onResume() {
+        super.onResume()
+        MsaiApp.fg = true
     }
 
+    override fun onPause() {
+        MsaiApp.fg = false
+        super.onPause()
+    }
+
+    // ---- चैट के बुलबुले ----
+    private fun addBubble(m: Brain.Msg) {
+        emptyHint.visibility = View.GONE
+        val isUser = m.role == "user"
+        if (!isUser) removeThinking()
+        val tv = TextView(this).apply {
+            text = m.text
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setTextIsSelectable(true)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxWidth = (resources.displayMetrics.widthPixels * 0.82).toInt()
+            background = if (isUser) shape(Color.parseColor("#1565FF"), Color.parseColor("#1565FF"), 18)
+            else shape(Color.parseColor("#14225A"), Color.parseColor("#2A4BB0"), 18)
+        }
+        chat.addView(tv, LinearLayout.LayoutParams(WRAP, WRAP).apply {
+            gravity = if (isUser) Gravity.END else Gravity.START
+            topMargin = dp(8)
+        })
+        if (isUser) addThinking()
+        scrollDown()
+    }
+
+    private fun addThinking() {
+        if (thinking != null) return
+        val tv = TextView(this).apply {
+            text = "● ● ●"
+            setTextColor(Color.parseColor("#8896C8"))
+            textSize = 14f
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        thinking = tv
+        chat.addView(tv, LinearLayout.LayoutParams(WRAP, WRAP).apply {
+            gravity = Gravity.START
+            topMargin = dp(6)
+        })
+    }
+
+    private fun removeThinking() {
+        thinking?.let { chat.removeView(it) }
+        thinking = null
+    }
+
+    private fun scrollDown() {
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun newChat() {
+        Brain.clear()
+        chat.removeAllViews()
+        thinking = null
+        chat.addView(emptyHint)
+        emptyHint.visibility = View.VISIBLE
+    }
+
+    // ---- प्रोफ़ाइल मेनू ----
     private fun showMenu(v: View) {
+        val on = prefs.getBoolean("wake_on", false)
         val m = PopupMenu(this, v)
-        m.menu.add(0, 1, 0, "⚙  Settings")
-        m.menu.add(0, 2, 1, "↗  Share App")
+        m.menu.add(0, 1, 0, if (on) "● Hi MS: चालू (बंद करो)" else "○ Hi MS: बंद (चालू करो)")
+        m.menu.add(0, 2, 1, "🔐  Permissions")
+        m.menu.add(0, 3, 2, "🗑  नई चैट")
+        m.menu.add(0, 4, 3, "⚙  Settings")
+        m.menu.add(0, 5, 4, "↗  Share App")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
-                1 -> showSettings()
-                2 -> share()
+                1 -> toggleWake()
+                2 -> showPermissions()
+                3 -> newChat()
+                4 -> showSettings()
+                5 -> share()
             }
             true
         }
@@ -249,6 +261,25 @@ class MainActivity : Activity() {
             .setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, "MS AI - मेरा पर्सनल असिस्टेंट")
         startActivity(Intent.createChooser(i, "Share"))
+    }
+
+    private fun showPermissions() {
+        val ov = Settings.canDrawOverlays(this)
+        val msg = (if (ov) "✅" else "❌") + " Display over other apps\n\n" +
+            "ऐप से बाहर ('Hi MS' से) कोई ऐप खुलवाने के लिए यह इजाज़त ज़रूरी है।\n\n" +
+            "Xiaomi/Redmi/Poco फ़ोन में App info → Other permissions में जाकर " +
+            "'Display pop-up windows while running in the background' (या मिलता-जुलता नाम) भी चालू करो।"
+        AlertDialog.Builder(this)
+            .setTitle("Permissions")
+            .setMessage(msg)
+            .setPositiveButton("Overlay खोलो") { _, _ ->
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+            .setNeutralButton("App info") { _, _ ->
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("बंद", null)
+            .show()
     }
 
     private fun showSettings() {
@@ -274,7 +305,6 @@ class MainActivity : Activity() {
                     .putString("name", name.text.toString().trim())
                     .putString("key", key.text.toString().filter { !it.isWhitespace() })
                     .apply()
-                refreshGreeting()
                 if (prefs.getBoolean("wake_on", false)) {
                     stopService(Intent(this, WakeService::class.java))
                     startWake()
@@ -284,11 +314,12 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---- Hi MS ----
     private fun toggleWake() {
         if (prefs.getBoolean("wake_on", false)) {
             stopService(Intent(this, WakeService::class.java))
             prefs.edit().putBoolean("wake_on", false).apply()
-            updateChip()
+            Toast.makeText(this, "Hi MS बंद", Toast.LENGTH_SHORT).show()
         } else startWake()
     }
 
@@ -301,7 +332,7 @@ class MainActivity : Activity() {
         }
         startForegroundService(Intent(this, WakeService::class.java))
         prefs.edit().putBoolean("wake_on", true).apply()
-        updateChip()
+        Toast.makeText(this, "Hi MS चालू (पहली बार नेट चालू रखो)", Toast.LENGTH_LONG).show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -309,12 +340,10 @@ class MainActivity : Activity() {
         if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startWake()
     }
 
+    // ---- माइक ----
     private fun micTap() {
-        if (prefs.getBoolean("wake_on", false)) {
-            stopService(Intent(this, WakeService::class.java))
-            prefs.edit().putBoolean("wake_on", false).apply()
-            updateChip()
-        }
+        wakeWasOn = prefs.getBoolean("wake_on", false)
+        if (wakeWasOn) stopService(Intent(this, WakeService::class.java))
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
@@ -322,14 +351,18 @@ class MainActivity : Activity() {
             startActivityForResult(i, 7)
         } catch (e: Exception) {
             Toast.makeText(this, "वॉइस इनपुट नहीं मिला", Toast.LENGTH_LONG).show()
+            if (wakeWasOn) { wakeWasOn = false; startWake() }
         }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 7 && resultCode == RESULT_OK) {
-            val t = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!t.isNullOrBlank()) ask(t)
+        if (requestCode == 7) {
+            if (resultCode == RESULT_OK) {
+                val t = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                if (!t.isNullOrBlank()) ask(t, true)
+            }
+            if (wakeWasOn) { wakeWasOn = false; startWake() }
         }
     }
 
@@ -337,10 +370,10 @@ class MainActivity : Activity() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) return
         input.setText("")
-        ask(t)
+        ask(t, false)
     }
 
-    private fun ask(q: String) {
+    private fun ask(q: String, voice: Boolean) {
         val key = prefs.getString("key", "") ?: ""
         val name = prefs.getString("name", "") ?: ""
         if (key.isBlank()) {
@@ -348,18 +381,14 @@ class MainActivity : Activity() {
             showSettings()
             return
         }
-        replyScroll.visibility = View.VISIBLE
-        reply.text = "आप: $q\n\nMS AI: सोच रहा हूँ..."
         Thread {
             val ans = Brain.ask(q, name, key)
-            runOnUiThread {
-                reply.text = "आप: $q\n\nMS AI: $ans"
-                tts?.speak(ans, TextToSpeech.QUEUE_FLUSH, null, "ans")
-            }
+            if (voice) runOnUiThread { tts?.speak(ans, TextToSpeech.QUEUE_FLUSH, null, "ans") }
         }.start()
     }
 
     override fun onDestroy() {
+        Brain.listener = null
         tts?.shutdown()
         super.onDestroy()
     }
