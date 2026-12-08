@@ -2,6 +2,7 @@ package com.msai
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -10,6 +11,35 @@ object Brain {
 
     val msgs = ArrayList<Msg>()
     @Volatile var listener: ((Msg) -> Unit)? = null
+
+    init { load() }
+
+    private val file get() = File(MsaiApp.ctx.filesDir, "chat.json")
+
+    private fun load() {
+        try {
+            if (!file.exists()) return
+            val arr = JSONArray(file.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                msgs.add(Msg(o.getString("r"), o.getString("t"), o.optBoolean("c", true)))
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun save() {
+        try {
+            val arr = JSONArray()
+            synchronized(msgs) {
+                msgs.takeLast(200).forEach {
+                    arr.put(JSONObject().put("r", it.role).put("t", it.text).put("c", it.ctx))
+                }
+            }
+            file.writeText(arr.toString())
+        } catch (e: Exception) {
+        }
+    }
 
     private val models = listOf(
         "gemini-flash-latest", "gemini-flash-lite-latest",
@@ -20,11 +50,13 @@ object Brain {
 
     private fun add(m: Msg) {
         synchronized(msgs) { msgs.add(m) }
+        save()
         listener?.invoke(m)
     }
 
     fun clear() {
         synchronized(msgs) { msgs.clear() }
+        save()
     }
 
     fun ask(q: String, name: String, rawKey: String): String {
